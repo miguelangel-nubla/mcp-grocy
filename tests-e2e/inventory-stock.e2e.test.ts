@@ -155,7 +155,10 @@ describe('inventory stock queries and stock entries', () => {
       const rows = result.data.filter((r: any) => Number(r.product_id) === p.id);
       expect(rows).toHaveLength(1);
       expect(Number(rows[0].amount)).toBe(5);
-      expect(rows[0].best_before_date).toBe(grocyDate(10));
+      expect(rows[0].product_name).toBe(p.name);
+      expect(rows[0].next_due_date).toBe(grocyDate(10));
+      expect(rows[0].due_type).toBe('best_before');
+      expect(rows[0].product).toBeUndefined();
     });
 
     it('inventory_stock_get_by_product returns the stock rows with their locations', async () => {

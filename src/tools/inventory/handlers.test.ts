@@ -33,13 +33,80 @@ describe('InventoryToolHandlers', () => {
   });
 
   describe('getAllStock', () => {
-    it('should call API with correct endpoint', async () => {
-      const mockResponse = {
-        data: [{ product_id: 1, amount: 10 }],
-        status: 200,
-        headers: {},
-      };
-      mockApiClient.request.mockResolvedValue(mockResponse);
+    it('should call /stock and return slim summary rows with resolved unit and location names', async () => {
+      mockApiClient.request.mockImplementation(async (endpoint: string) => {
+        if (endpoint === '/stock') {
+          return {
+            data: [
+              {
+                product_id: 12,
+                amount: 2,
+                amount_aggregated: 2,
+                value: 3.5,
+                best_before_date: '2026-12-10',
+                amount_opened: 1,
+                amount_opened_aggregated: 1,
+                is_aggregated_amount: 0,
+                due_type: 2,
+                product: {
+                  id: 12,
+                  name: 'Whole Milk',
+                  product_group_id: 4,
+                  location_id: 3,
+                  qu_id_stock: 2,
+                  min_stock_amount: 1,
+                  due_type: 2,
+                  tare_weight: 0,
+                  default_stock_label_type: 0,
+                  row_created_timestamp: '2025-04-12 09:15:00',
+                },
+              },
+              {
+                product_id: 15,
+                amount: 1,
+                amount_aggregated: 4,
+                best_before_date: '2026-12-30',
+                amount_opened: 0,
+                amount_opened_aggregated: 1,
+                is_aggregated_amount: 1,
+                due_type: 1,
+                product: {
+                  id: 15,
+                  name: 'Pasta',
+                  product_group_id: null,
+                  location_id: 5,
+                  qu_id_stock: 1,
+                  min_stock_amount: 0,
+                  due_type: 1,
+                },
+              },
+            ],
+            status: 200,
+            headers: {},
+          };
+        }
+        if (endpoint === '/objects/quantity_units') {
+          return {
+            data: [
+              { id: 1, name: 'Pack' },
+              { id: 2, name: 'Liter' },
+            ],
+            status: 200,
+            headers: {},
+          };
+        }
+        if (endpoint === '/objects/locations') {
+          return {
+            data: [
+              { id: 3, name: 'Fridge' },
+              { id: 5, name: 'Pantry' },
+            ],
+            status: 200,
+            headers: {},
+          };
+        }
+        return { data: [], status: 200, headers: {} };
+      });
 
       const result = await handlers.getAllStock({});
 
@@ -48,29 +115,206 @@ describe('InventoryToolHandlers', () => {
         body: undefined,
         queryParams: {},
       });
-
       expect(result.content[0].type).toBe('text');
       expect(result.content).toHaveLength(1);
-      expect(result.structuredContent?.data).toEqual(mockResponse.data);
+      expect(result.structuredContent?.data).toEqual([
+        {
+          product_id: 12,
+          product_name: 'Whole Milk',
+          amount: 2,
+          amount_opened: 1,
+          unit: 'Liter',
+          location_id: 3,
+          location: 'Fridge',
+          product_group_id: 4,
+          next_due_date: '2026-12-10',
+          due_type: 'expiration',
+          min_stock_amount: 1,
+        },
+        {
+          product_id: 15,
+          product_name: 'Pasta',
+          amount: 1,
+          amount_opened: 0,
+          amount_aggregated: 4,
+          amount_opened_aggregated: 1,
+          unit: 'Pack',
+          location_id: 5,
+          location: 'Pantry',
+          next_due_date: '2026-12-30',
+          due_type: 'best_before',
+        },
+      ]);
+    });
+
+    it('should fall back to qu_id_stock when lookup endpoints fail', async () => {
+      mockApiClient.request.mockImplementation(async (endpoint: string) => {
+        if (endpoint === '/stock') {
+          return {
+            data: [
+              {
+                product_id: 1,
+                amount: 10,
+                amount_opened: 0,
+                best_before_date: '2026-12-20',
+                due_type: 1,
+                product: { id: 1, name: 'Rice', qu_id_stock: 7, location_id: 2 },
+              },
+            ],
+            status: 200,
+            headers: {},
+          };
+        }
+        throw new Error('lookup unavailable');
+      });
+
+      const result = await handlers.getAllStock({});
+
+      expect(result.structuredContent?.data).toEqual([
+        {
+          product_id: 1,
+          product_name: 'Rice',
+          amount: 10,
+          amount_opened: 0,
+          qu_id_stock: 7,
+          location_id: 2,
+          next_due_date: '2026-12-20',
+          due_type: 'best_before',
+        },
+      ]);
+    });
+
+    it('should return raw Grocy stock rows when detail is "full"', async () => {
+      const rawRows = [
+        {
+          product_id: 12,
+          amount: 2,
+          value: 3.5,
+          best_before_date: '2026-12-10',
+          product: { id: 12, name: 'Whole Milk', calories: 600, tare_weight: 0 },
+        },
+      ];
+      mockApiClient.request.mockResolvedValue({ data: rawRows, status: 200, headers: {} });
+
+      const result = await handlers.getAllStock({ detail: 'full' });
+
+      expect(mockApiClient.request).toHaveBeenCalledTimes(1);
+      expect(mockApiClient.request).toHaveBeenCalledWith('/stock', {
+        method: 'GET',
+        body: undefined,
+        queryParams: {},
+      });
+      expect(result.structuredContent?.data).toEqual(rawRows);
+    });
+
+    it('should reject an invalid detail value', async () => {
+      const result = await handlers.getAllStock({ detail: 'verbose' });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('detail must be "summary" or "full"');
+      expect(mockApiClient.request).not.toHaveBeenCalled();
     });
   });
 
   describe('getStockVolatile', () => {
-    it('should call API without details by default', async () => {
-      const mockResponse = { data: { expired: [], due: [] }, status: 200, headers: {} };
-      mockApiClient.request.mockResolvedValue(mockResponse);
+    it('should summarize due, overdue and expired products while preserving missing_products', async () => {
+      mockApiClient.request.mockImplementation(async (endpoint: string) => {
+        if (endpoint === '/stock/volatile') {
+          return {
+            data: {
+              due_products: [
+                {
+                  product_id: 1,
+                  amount: 2,
+                  amount_opened: 0,
+                  best_before_date: '2026-12-05',
+                  due_type: 1,
+                  product: {
+                    id: 1,
+                    name: 'Yogurt',
+                    qu_id_stock: 1,
+                    location_id: 2,
+                    tare_weight: 0,
+                  },
+                },
+              ],
+              overdue_products: [],
+              expired_products: [
+                {
+                  product_id: 2,
+                  amount: 1,
+                  amount_opened: 1,
+                  best_before_date: '2026-12-01',
+                  due_type: 2,
+                  product: { id: 2, name: 'Milk', qu_id_stock: 2, location_id: 2 },
+                },
+              ],
+              missing_products: [{ id: 3, name: 'Eggs', amount_missing: 6, is_partly_in_stock: 0 }],
+            },
+            status: 200,
+            headers: {},
+          };
+        }
+        if (endpoint === '/objects/quantity_units') {
+          return {
+            data: [
+              { id: 1, name: 'Cup' },
+              { id: 2, name: 'Liter' },
+            ],
+            status: 200,
+            headers: {},
+          };
+        }
+        if (endpoint === '/objects/locations') {
+          return { data: [{ id: 2, name: 'Fridge' }], status: 200, headers: {} };
+        }
+        return { data: [], status: 200, headers: {} };
+      });
 
-      await handlers.getStockVolatile({});
+      const result = await handlers.getStockVolatile({});
 
       expect(mockApiClient.request).toHaveBeenCalledWith('/stock/volatile', {
         method: 'GET',
         body: undefined,
         queryParams: {},
       });
+      expect(result.structuredContent?.data).toEqual({
+        due_products: [
+          {
+            product_id: 1,
+            product_name: 'Yogurt',
+            amount: 2,
+            amount_opened: 0,
+            unit: 'Cup',
+            location_id: 2,
+            location: 'Fridge',
+            next_due_date: '2026-12-05',
+            due_type: 'best_before',
+          },
+        ],
+        overdue_products: [],
+        expired_products: [
+          {
+            product_id: 2,
+            product_name: 'Milk',
+            amount: 1,
+            amount_opened: 1,
+            unit: 'Liter',
+            location_id: 2,
+            location: 'Fridge',
+            next_due_date: '2026-12-01',
+            due_type: 'expiration',
+          },
+        ],
+        missing_products: [{ id: 3, name: 'Eggs', amount_missing: 6, is_partly_in_stock: 0 }],
+      });
     });
 
     it('should map dueSoonDays to due_soon_days', async () => {
-      const mockResponse = { data: { expired: [], due: [] }, status: 200, headers: {} };
+      const mockResponse = {
+        data: { expired_products: [], due_products: [] },
+        status: 200,
+        headers: {},
+      };
       mockApiClient.request.mockResolvedValue(mockResponse);
 
       await handlers.getStockVolatile({ dueSoonDays: 14 });
@@ -80,6 +324,33 @@ describe('InventoryToolHandlers', () => {
         body: undefined,
         queryParams: { due_soon_days: '14' },
       });
+    });
+
+    it('should return raw Grocy volatile payload when detail is "full"', async () => {
+      const rawPayload = {
+        due_products: [
+          {
+            product_id: 1,
+            amount: 2,
+            value: 4.5,
+            product: { id: 1, name: 'Yogurt', calories: 120 },
+          },
+        ],
+        overdue_products: [],
+        expired_products: [],
+        missing_products: [],
+      };
+      mockApiClient.request.mockResolvedValue({ data: rawPayload, status: 200, headers: {} });
+
+      const result = await handlers.getStockVolatile({ detail: 'full' });
+
+      expect(mockApiClient.request).toHaveBeenCalledTimes(1);
+      expect(mockApiClient.request).toHaveBeenCalledWith('/stock/volatile', {
+        method: 'GET',
+        body: undefined,
+        queryParams: {},
+      });
+      expect(result.structuredContent?.data).toEqual(rawPayload);
     });
 
     it('should reject non-positive or non-integer dueSoonDays without calling the API', async () => {

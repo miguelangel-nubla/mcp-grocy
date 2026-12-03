@@ -142,7 +142,14 @@ export function getInventoryToolDefinitions(overrideEnabledTools?: Set<string>):
       annotations: { readOnlyHint: true },
       inputSchema: {
         type: 'object',
-        properties: {},
+        properties: {
+          detail: {
+            type: 'string',
+            enum: ['summary', 'full'],
+            description:
+              'Response detail level. "summary" (default) returns slim rows (product_id, product_name, amount, amount_opened, unit, location, next_due_date, due_type). Use "full" only when raw Grocy product settings or stock value are needed.',
+          },
+        },
         required: [],
       },
     },
@@ -174,6 +181,12 @@ export function getInventoryToolDefinitions(overrideEnabledTools?: Set<string>):
             type: 'number',
             description:
               'Window in days for "due soon" products (Grocy query parameter due_soon_days). Positive integer; defaults to 5 when omitted.',
+          },
+          detail: {
+            type: 'string',
+            enum: ['summary', 'full'],
+            description:
+              'Response detail level for due/overdue/expired rows. "summary" (default) returns slim rows; use "full" only when raw Grocy product settings or stock value are needed.',
           },
         },
         required: [],

@@ -47,10 +47,120 @@ export class InventoryToolHandlers extends BaseToolHandler {
 
   // ==================== STOCK QUERIES ====================
 
-  public getAllStock: ToolHandler = async (): Promise<ToolResult> => {
+  private async fetchStockLookups(): Promise<{
+    unitsById: Map<number, string>;
+    locationsById: Map<number, string>;
+  }> {
+    const [unitsResponse, locationsResponse] = await Promise.all([
+      this.apiCall('/objects/quantity_units').catch(() => []),
+      this.apiCall('/objects/locations').catch(() => []),
+    ]);
+
+    const unitsById = new Map<number, string>(
+      (Array.isArray(unitsResponse) ? unitsResponse : [])
+        .filter((u: any) => u && u.id !== undefined && u.id !== null && u.name)
+        .map((u: any) => [Number(u.id), String(u.name)]),
+    );
+
+    const locationsById = new Map<number, string>(
+      (Array.isArray(locationsResponse) ? locationsResponse : [])
+        .filter((l: any) => l && l.id !== undefined && l.id !== null && l.name)
+        .map((l: any) => [Number(l.id), String(l.name)]),
+    );
+
+    return { unitsById, locationsById };
+  }
+
+  private formatDueType(dueType: unknown): unknown {
+    const num = Number(dueType);
+    if (num === 1) return 'best_before';
+    if (num === 2) return 'expiration';
+    return dueType;
+  }
+
+  private summarizeStockRow(
+    row: any,
+    unitsById: Map<number, string>,
+    locationsById: Map<number, string>,
+  ): Record<string, unknown> {
+    if (!row || typeof row !== 'object') return row;
+    const product = row.product && typeof row.product === 'object' ? row.product : undefined;
+    const summary: Record<string, unknown> = {};
+
+    if (row.product_id !== undefined) summary.product_id = row.product_id;
+    if (product?.name !== undefined && product.name !== null) {
+      summary.product_name = product.name;
+    }
+    if (row.amount !== undefined) summary.amount = row.amount;
+    if (row.amount_opened !== undefined) summary.amount_opened = row.amount_opened;
+
+    if (Number(row.is_aggregated_amount) === 1 || row.is_aggregated_amount === true) {
+      if (row.amount_aggregated !== undefined) summary.amount_aggregated = row.amount_aggregated;
+      if (row.amount_opened_aggregated !== undefined) {
+        summary.amount_opened_aggregated = row.amount_opened_aggregated;
+      }
+    }
+
+    const quId = product?.qu_id_stock;
+    if (quId !== undefined && quId !== null) {
+      const unitName = unitsById.get(Number(quId));
+      if (unitName !== undefined) {
+        summary.unit = unitName;
+      } else {
+        summary.qu_id_stock = quId;
+      }
+    }
+
+    const locationId = product?.location_id;
+    if (locationId !== undefined && locationId !== null) {
+      summary.location_id = locationId;
+      const locationName = locationsById.get(Number(locationId));
+      if (locationName !== undefined) {
+        summary.location = locationName;
+      }
+    }
+
+    const groupId = product?.product_group_id;
+    if (groupId !== undefined && groupId !== null) {
+      summary.product_group_id = groupId;
+    }
+
+    if (row.best_before_date !== undefined) summary.next_due_date = row.best_before_date;
+
+    const rawDueType = row.due_type ?? product?.due_type;
+    if (rawDueType !== undefined && rawDueType !== null) {
+      summary.due_type = this.formatDueType(rawDueType);
+    }
+
+    const minStock = product?.min_stock_amount;
+    if (minStock !== undefined && minStock !== null && Number(minStock) > 0) {
+      summary.min_stock_amount = minStock;
+    }
+
+    return summary;
+  }
+
+  private parseStockDetail(detail: unknown, operation: string): 'summary' | 'full' {
+    if (detail === undefined || detail === null) return 'summary';
+    if (detail === 'summary' || detail === 'full') return detail;
+    throw new ValidationError('detail must be "summary" or "full"', operation);
+  }
+
+  public getAllStock: ToolHandler = async (args: any): Promise<ToolResult> => {
     return this.executeToolHandler(async () => {
-      const data = await this.apiCall('/stock');
-      return this.createSuccess(data);
+      const detail = this.parseStockDetail(args?.detail, 'getAllStock');
+      if (detail === 'full') {
+        const data = await this.apiCall('/stock');
+        return this.createSuccess(data);
+      }
+      const [data, { unitsById, locationsById }] = await Promise.all([
+        this.apiCall('/stock'),
+        this.fetchStockLookups(),
+      ]);
+      const summary = Array.isArray(data)
+        ? data.map((row: any) => this.summarizeStockRow(row, unitsById, locationsById))
+        : data;
+      return this.createSuccess(summary);
     });
   };
 
@@ -84,6 +194,7 @@ export class InventoryToolHandlers extends BaseToolHandler {
   public getStockVolatile: ToolHandler = async (args: any): Promise<ToolResult> => {
     return this.executeToolHandler(async () => {
       const { dueSoonDays } = args || {};
+      const detail = this.parseStockDetail(args?.detail, 'getStockVolatile');
       const queryParams: Record<string, string> = {};
       if (dueSoonDays !== undefined && dueSoonDays !== null) {
         // Grocy ignores 0/empty due_soon_days (falls back to 5), so reject them here
@@ -92,7 +203,32 @@ export class InventoryToolHandlers extends BaseToolHandler {
         }
         queryParams.due_soon_days = String(dueSoonDays);
       }
-      const data = await this.apiCall('/stock/volatile', 'GET', undefined, { queryParams });
+      if (detail === 'full') {
+        const data = await this.apiCall('/stock/volatile', 'GET', undefined, { queryParams });
+        return this.createSuccess(data);
+      }
+      const [data, { unitsById, locationsById }] = await Promise.all([
+        this.apiCall('/stock/volatile', 'GET', undefined, { queryParams }),
+        this.fetchStockLookups(),
+      ]);
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        const summarizeList = (rows: unknown) =>
+          Array.isArray(rows)
+            ? rows.map((row: any) => this.summarizeStockRow(row, unitsById, locationsById))
+            : rows;
+        return this.createSuccess({
+          ...data,
+          ...(data.due_products !== undefined
+            ? { due_products: summarizeList(data.due_products) }
+            : {}),
+          ...(data.overdue_products !== undefined
+            ? { overdue_products: summarizeList(data.overdue_products) }
+            : {}),
+          ...(data.expired_products !== undefined
+            ? { expired_products: summarizeList(data.expired_products) }
+            : {}),
+        });
+      }
       return this.createSuccess(data);
     });
   };
