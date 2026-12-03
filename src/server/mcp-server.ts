@@ -212,7 +212,7 @@ export class GrocyMcpServer {
           result.structuredContent?.data !== undefined &&
           result.structuredContent?.data !== null
         ) {
-          const dataJson = JSON.stringify(result.structuredContent.data, null, 2);
+          const dataJson = JSON.stringify(result.structuredContent.data);
           const firstBlock = result.content[0];
           if (firstBlock && firstBlock.type === 'text') {
             const currentText = firstBlock.text;

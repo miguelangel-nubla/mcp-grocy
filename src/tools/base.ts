@@ -158,7 +158,7 @@ export abstract class BaseToolHandler {
    */
   protected safeStringify(data: any): string {
     try {
-      return JSON.stringify(data, null, 2);
+      return JSON.stringify(data);
     } catch (error) {
       logger.warn('Failed to stringify data', 'TOOLS', { error });
       return '[Unable to format data]';

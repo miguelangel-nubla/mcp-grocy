@@ -71,7 +71,7 @@ describe('BaseToolHandler', () => {
     it('should stringify normal objects', () => {
       const data = { test: 'value', number: 42 };
       const result = handler.testSafeStringify(data);
-      expect(result).toBe(JSON.stringify(data, null, 2));
+      expect(result).toBe(JSON.stringify(data));
     });
 
     it('should handle circular references gracefully', () => {
@@ -127,7 +127,7 @@ describe('BaseToolHandler', () => {
       try {
         const result = handler.testCreateSuccess(data);
         expect(result.content[0].type).toBe('text');
-        expect(result.content[0].text).toBe(JSON.stringify(data, null, 2));
+        expect(result.content[0].text).toBe(JSON.stringify(data));
         expect(result.content).toHaveLength(1);
         expect(result.structuredContent).toEqual({ data });
       } finally {
