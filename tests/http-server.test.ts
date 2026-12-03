@@ -160,7 +160,7 @@ describe('startHttpServer', () => {
     expect(payload.result?.protocolVersion).toBe('2024-11-05');
   });
 
-  it('POST /mcp with unknown Mcp-Session-Id returns 400', async () => {
+  it('POST /mcp with unknown Mcp-Session-Id returns 404', async () => {
     httpServer = await startHttpServer(() => grocy.createMcpServer(), 0, { corsOrigin: '*' });
     const port = serverPort(httpServer);
     const body = {
@@ -178,9 +178,42 @@ describe('startHttpServer', () => {
       },
       body: JSON.stringify(body),
     });
+    expect(res.status).toBe(404);
+    const err = (await res.json()) as { error?: { code?: number; message?: string } };
+    expect(err.error?.code).toBe(-32001);
+    expect(String(err.error?.message)).toContain('Invalid or expired session ID');
+  });
+
+  it('POST /mcp non-initialize without Mcp-Session-Id returns 400', async () => {
+    httpServer = await startHttpServer(() => grocy.createMcpServer(), 0, { corsOrigin: '*' });
+    const port = serverPort(httpServer);
+    const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: 'POST',
+      headers: {
+        Accept: STREAMABLE_ACCEPT,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/list',
+        params: {},
+      }),
+    });
     expect(res.status).toBe(400);
     const err = (await res.json()) as { error?: { message?: string } };
-    expect(String(err.error?.message)).toContain('Invalid or expired session ID');
+    expect(String(err.error?.message)).toContain('Mcp-Session-Id');
+  });
+
+  it('GET /mcp without Mcp-Session-Id returns 405 with Allow: POST', async () => {
+    httpServer = await startHttpServer(() => grocy.createMcpServer(), 0, { corsOrigin: '*' });
+    const port = serverPort(httpServer);
+    const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
+      method: 'GET',
+      headers: { Accept: 'text/event-stream' },
+    });
+    expect(res.status).toBe(405);
+    expect(res.headers.get('allow')).toBe('POST');
   });
 
   it('GET /mcp/sse returns event-stream and endpoint event with sessionId', async () => {
@@ -474,23 +507,37 @@ describe('startHttpServer', () => {
       expect(activeServerCount()).toBe(before);
     });
 
-    it('removes reaped idle sessions from the shutdown set', async () => {
+    it('removes reaped idle sessions from the shutdown set and returns 404 on reuse', async () => {
       httpServer = await startHttpServer(
         () => grocy.createMcpServer(),
         0,
         { corsOrigin: '*' },
         { idleTimeoutMs: 100, sweepIntervalMs: 30 },
       );
+      const port = serverPort(httpServer);
       const before = activeServerCount();
-      await rawPost(
-        serverPort(httpServer),
+      const init = await rawPost(
+        port,
         '/mcp',
         { Accept: STREAMABLE_ACCEPT, 'Content-Type': 'application/json' },
         INITIALIZE_BODY,
       );
+      const sessionId = init.headers['mcp-session-id'] as string;
+      expect(sessionId).toBeTruthy();
       expect(activeServerCount()).toBe(before + 1);
       await new Promise((r) => setTimeout(r, 300));
       expect(activeServerCount()).toBe(before);
+
+      const staleRes = await fetch(`http://127.0.0.1:${port}/mcp`, {
+        method: 'POST',
+        headers: {
+          Accept: STREAMABLE_ACCEPT,
+          'Content-Type': 'application/json',
+          'Mcp-Session-Id': sessionId,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'ping' }),
+      });
+      expect(staleRes.status).toBe(404);
     });
   });
 

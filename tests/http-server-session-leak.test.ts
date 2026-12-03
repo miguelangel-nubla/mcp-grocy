@@ -132,8 +132,8 @@ describe('streamable HTTP session leak', () => {
         },
         body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'ping' }),
       });
-      // The session must still be known to the server (not reaped) -> not a 400 "expired".
-      expect(res.status).not.toBe(400);
+      // The session must still be known to the server (not reaped) -> not a 404 "expired".
+      expect(res.status).not.toBe(404);
     }
 
     expect(getCount()).toBe(1);

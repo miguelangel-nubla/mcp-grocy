@@ -385,14 +385,14 @@ export function startHttpServer(
           // Existing session: look up transport
           transport = streamableTransports[clientSessionId];
           if (!transport) {
-            logger.warn(`Session ${clientSessionId} not found, returning 400`, 'server');
-            res.status(400).json({
+            logger.warn(`Session ${clientSessionId} not found, returning 404`, 'server');
+            res.status(404).json({
               jsonrpc: '2.0',
               error: {
                 code: -32001,
                 message: `Invalid or expired session ID: ${clientSessionId}. Please re-initialize.`,
               },
-              id: req.body?.id || null,
+              id: req.body?.id ?? null,
             });
             return;
           }
@@ -435,6 +435,18 @@ export function startHttpServer(
               closeStreamableSession(newGeneratedSessionId);
             }
           };
+        } else if (req.method === 'POST' || req.method === 'DELETE') {
+          // Non-initialize POST/DELETE without a session ID: MCP spec says SHOULD return 400
+          res.status(400).json({
+            jsonrpc: '2.0',
+            error: {
+              code: -32000,
+              message:
+                'Bad Request: Mcp-Session-Id header is required. Send a POST initialize request first.',
+            },
+            id: req.body?.id ?? null,
+          });
+          return;
         } else {
           // Non-initialize request without a session ID (e.g. GET SSE before session established)
           // Return 405 so clients that probe for SSE support handle it gracefully
@@ -448,7 +460,7 @@ export function startHttpServer(
                 message:
                   'Method not allowed: session not established. Send a POST initialize request first.',
               },
-              id: req.body?.id || null,
+              id: req.body?.id ?? null,
             });
           return;
         }
