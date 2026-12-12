@@ -140,6 +140,8 @@ jobs:
     permissions:
       contents: read # Required by nested publish-docker workflow
       packages: write # For publishing Docker images to GHCR
+      id-token: write # The nested workflow signs a provenance attestation
+      attestations: write
     uses: ./.github/workflows/publish-docker.yml
     with:
       release_version: ${{ needs.release.outputs.new_release_version }}

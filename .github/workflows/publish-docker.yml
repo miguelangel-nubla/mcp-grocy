@@ -23,6 +23,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write # sign the provenance attestation
+      attestations: write
     timeout-minutes: 45
     env:
       RELEASE_VERSION: ${{ inputs.release_version || github.ref_name }}
@@ -75,6 +77,7 @@ jobs:
           echo "EOF" >> $GITHUB_OUTPUT
 
       - name: Build and push multi-platform image
+        id: build
         if: steps.check_image.outputs.image_exists != 'true'
         uses: docker/build-push-action@v7
         with:
@@ -86,6 +89,16 @@ jobs:
           tags: ${{ steps.docker_tags.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Signed build provenance, stored next to the image: lets `cosign verify` / `gh attestation verify`
+      # prove the image was built by this workflow.
+      - name: Attest build provenance
+        if: steps.check_image.outputs.image_exists != 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
 
       - name: Docker Publish Summary
         run: |
